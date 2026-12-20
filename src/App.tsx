@@ -28,6 +28,18 @@ import { BrandLogo } from './components/BrandLogo';
 import { STATUS_META, formatRelativeTime } from './utils/status';
 import { parseSummary } from './utils/formatSummary';
 import { getCompanyLogoUrl } from './utils/logos';
+import {
+  createCustomService,
+  detectBackendAvailable,
+  discoverCompany,
+  fetchNewsSnapshot,
+  fetchServicesSnapshot,
+  getHealthEndpointHref,
+  getTelemetryMode,
+  removeCustomService,
+  reportServiceOutage,
+  type TelemetryMode,
+} from './lib/apiClient';
 
 const Telemetry3DStage = lazy(() =>
   import('./components/Telemetry3DStage').then((m) => ({ default: m.Telemetry3DStage }))
@@ -94,6 +106,8 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [telemetryMode, setTelemetryMode] = useState<TelemetryMode>('unknown');
+  const servicesRef = useRef<ServiceRecord[]>([]);
 
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -118,7 +132,10 @@ export function App() {
       automationLog?: AutomationEvent[];
       customMaintenances?: MaintenanceItem[];
     }) => {
-      if (svcData.services) setServices(svcData.services);
+      if (svcData.services) {
+        servicesRef.current = svcData.services;
+        setServices(svcData.services);
+      }
       if (svcData.categories) setCategories(svcData.categories);
       if (svcData.summary) setSummary(svcData.summary);
       if (svcData.automationLog) setAutomationLog(svcData.automationLog);
@@ -149,23 +166,22 @@ export function App() {
   const loadServices = useCallback(
     async (force = false) => {
       try {
-        const res = await fetch(`/api/services${force ? '?force=1' : ''}`);
-        if (!res.ok) throw new Error(`API returned ${res.status}`);
-        const svcData = await res.json();
+        const svcData = await fetchServicesSnapshot(force);
+        setTelemetryMode(getTelemetryMode());
         applySnapshot(svcData);
+        return svcData;
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Unable to reach Outage 365 backend');
         setLoading(false);
+        return null;
       }
     },
     [applySnapshot]
   );
 
-  const loadNews = useCallback(async () => {
+  const loadNews = useCallback(async (svcList?: ServiceRecord[]) => {
     try {
-      const res = await fetch('/api/news');
-      if (!res.ok) return;
-      const data = await res.json();
+      const data = await fetchNewsSnapshot(svcList || servicesRef.current);
       setArticles(data.articles || []);
       setFeatureTracker(data.featureTracker || []);
     } catch {
@@ -175,32 +191,53 @@ export function App() {
     }
   }, []);
 
-  // Autonomous Server-Sent Events (SSE) + periodic news sync
+  // Autonomous Server-Sent Events (SSE) in backend mode + browser CORS live sync in static mode
   useEffect(() => {
-    loadServices(false);
-    loadNews();
-
+    let active = true;
     let es: EventSource | null = null;
-    if (typeof EventSource !== 'undefined') {
-      es = new EventSource('/api/stream');
-      es.addEventListener('open', () => setSseConnected(true));
-      es.addEventListener('snapshot', (evt) => {
-        try {
-          const data = JSON.parse(evt.data);
-          applySnapshot(data);
-          setSseConnected(true);
-        } catch {
-          // ignore malformed event
-        }
-      });
-      es.addEventListener('error', () => setSseConnected(false));
+    let serviceTimer: ReturnType<typeof setInterval> | null = null;
+
+    async function initTelemetry() {
+      const hasBackend = await detectBackendAvailable(false);
+      if (!active) return;
+      setTelemetryMode(getTelemetryMode());
+
+      const initial = await loadServices(false);
+      if (!active) return;
+      await loadNews(initial?.services);
+      if (!active) return;
+
+      if (hasBackend && getTelemetryMode() === 'backend' && typeof EventSource !== 'undefined') {
+        es = new EventSource('/api/stream');
+        es.addEventListener('open', () => setSseConnected(true));
+        es.addEventListener('snapshot', (evt) => {
+          try {
+            const data = JSON.parse(evt.data);
+            applySnapshot(data);
+            setSseConnected(true);
+          } catch {
+            // ignore malformed event
+          }
+        });
+        es.addEventListener('error', () => setSseConnected(false));
+        serviceTimer = setInterval(() => loadServices(false), 30_000);
+      } else {
+        // Static / GitHub Pages mode: immediately refresh CORS-enabled feeds in the background, then every 45s
+        loadServices(true).then((refreshed) => {
+          if (active && refreshed?.services) {
+            loadNews(refreshed.services);
+          }
+        });
+        serviceTimer = setInterval(() => loadServices(true), 45_000);
+      }
     }
 
-    const serviceFallback = setInterval(() => loadServices(false), 30_000);
-    const newsTimer = setInterval(loadNews, 180_000);
+    initTelemetry();
+    const newsTimer = setInterval(() => loadNews(servicesRef.current), 180_000);
     return () => {
+      active = false;
       es?.close();
-      clearInterval(serviceFallback);
+      if (serviceTimer) clearInterval(serviceTimer);
       clearInterval(newsTimer);
     };
   }, [loadServices, loadNews, applySnapshot]);
@@ -313,13 +350,7 @@ export function App() {
     setDiscoverError(null);
     setDiscoverResult(null);
     try {
-      const res = await fetch('/api/discover', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: clean }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Live company check failed');
+      const data = await discoverCompany(clean);
       setDiscoverResult(data);
     } catch (err) {
       setDiscoverError(err instanceof Error ? err.message : 'Unable to probe live company status');
@@ -332,22 +363,16 @@ export function App() {
     if (!discoverResult?.probe || enrollingDiscover) return;
     setEnrollingDiscover(true);
     try {
-      const res = await fetch('/api/custom-services', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: discoverResult.companyName,
-          feedUrl: discoverResult.probe.url,
-          statusPageUrl: discoverResult.probe.url,
-          feedType: discoverResult.probe.detectedFeedType,
-          category: 'Custom',
-        }),
+      const created = await createCustomService({
+        name: discoverResult.companyName,
+        feedUrl: discoverResult.probe.url,
+        statusPageUrl: discoverResult.probe.url,
+        feedType: discoverResult.probe.detectedFeedType,
+        category: 'Custom',
       });
-      const created = await res.json();
-      if (!res.ok) throw new Error(created.error || 'Failed to add monitor');
       await loadServices(true);
       setSelectedId(created.id);
-      showToast(`Added "${created.name}" to autonomous 30s monitoring.`);
+      showToast(`Added "${created.name}" to autonomous monitoring.`);
     } catch (err) {
       setDiscoverError(err instanceof Error ? err.message : 'Enrollment failed');
     } finally {
@@ -356,16 +381,14 @@ export function App() {
   }
 
   async function handleReportOutage(serviceId: string) {
-    const res = await fetch(`/api/services/${encodeURIComponent(serviceId)}/report`, { method: 'POST' });
-    if (res.ok) {
+    if (await reportServiceOutage(serviceId)) {
       await loadServices(false);
       showToast('Community outage signal recorded.');
     }
   }
 
   async function handleDeleteCustom(serviceId: string) {
-    const res = await fetch(`/api/custom-services/${encodeURIComponent(serviceId)}`, { method: 'DELETE' });
-    if (res.ok) {
+    if (await removeCustomService(serviceId)) {
       setSelectedId(null);
       await loadServices(true);
       showToast('Custom watcher removed.');
@@ -494,7 +517,7 @@ export function App() {
         <div className="skeuo-card ticker-strip" aria-label="Live autonomous outage ticker">
           <div className="ticker-status-pill">
             <span className="status-dot" style={{ background: '#10b981', boxShadow: '0 0 8px #10b981' }} />
-            <span>AUTO-SYNC {sseConnected ? 'LIVE' : 'ON'}</span>
+            <span>AUTO-SYNC {sseConnected ? 'LIVE' : telemetryMode === 'static' ? 'CORS' : 'ON'}</span>
             <span className="ticker-sep">·</span>
             <span>{syncStatusLabel}</span>
           </div>
@@ -1052,7 +1075,7 @@ export function App() {
           <button type="button" className="skeuo-pill-btn" style={{ padding: '4px 10px', fontSize: '0.72rem' }} onClick={() => setWatchModalOpen(true)}>
             Add Custom Endpoint
           </button>
-          <a href="/api/health" target="_blank" rel="noreferrer" className="skeuo-pill-btn" style={{ padding: '4px 10px', fontSize: '0.72rem' }}>
+          <a href={getHealthEndpointHref()} target="_blank" rel="noreferrer" className="skeuo-pill-btn" style={{ padding: '4px 10px', fontSize: '0.72rem' }}>
             API Health
           </a>
         </div>

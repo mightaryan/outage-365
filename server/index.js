@@ -268,7 +268,7 @@ export function createApp({ store = createStore(), statusService } = {}) {
         maxAge: '1y',
         immutable: true,
         setHeaders(res, filePath) {
-          if (filePath.endsWith('index.html')) {
+          if (filePath.endsWith('index.html') || filePath.endsWith('.json')) {
             res.setHeader('Cache-Control', 'no-cache');
           }
         },
@@ -285,11 +285,16 @@ export function createApp({ store = createStore(), statusService } = {}) {
 
 const isEntrypoint = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isEntrypoint) {
-  const port = Number(process.env.PORT) || 3001;
+  const port = Number(process.env.PORT) || 3365;
+  const host = process.env.HOST || '0.0.0.0';
   const { app, serviceMgr } = createApp();
-  const server = app.listen(port, () => {
-    console.log(`Outage 365 v2 API listening on http://localhost:${port}`);
+  const server = app.listen(port, host, () => {
+    console.log(`Outage 365 v2 API listening on http://127.0.0.1:${port} (bound ${host})`);
     serviceMgr.startAutoSync(45_000);
+  });
+  server.on('error', (err) => {
+    console.error(`Failed to bind Outage 365 API on ${host}:${port}:`, err.message);
+    process.exit(1);
   });
 
   const shutdown = () => {

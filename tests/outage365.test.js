@@ -431,6 +431,7 @@ test('API routes support services, maintenance CRUD, community reporting, and pr
   try {
     const health = await (await fetch(`${baseUrl}/api/health`)).json();
     assert.equal(health.ok, true);
+    assert.equal(health.service, 'outage-365');
 
     const svcs = await (await fetch(`${baseUrl}/api/services`)).json();
     assert.equal(svcs.services.length, 1);
@@ -498,4 +499,15 @@ test('API routes support services, maintenance CRUD, community reporting, and pr
     await new Promise((resolve) => server.close(resolve));
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('Vite static base and server port avoid localhost IPv4/IPv6 3001 split', async () => {
+  const viteCfg = await fs.readFile(path.resolve('vite.config.ts'), 'utf8');
+  assert.match(viteCfg, /base:\s*['"]\.\/['"]/);
+  assert.match(viteCfg, /127\.0\.0\.1/);
+  assert.match(viteCfg, /3365/);
+
+  const serverEntry = await fs.readFile(path.resolve('server/index.js'), 'utf8');
+  assert.match(serverEntry, /3365/);
+  assert.match(serverEntry, /app\.listen\(port,\s*host/);
 });

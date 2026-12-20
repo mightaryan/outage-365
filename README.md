@@ -24,6 +24,12 @@ npm run build
 npm start
 ```
 
+## Static / GitHub Pages Build
+
+```bash
+npm run build:pages
+```
+
 ## Tests
 
 ```bash

@@ -18,6 +18,7 @@ import type { ServiceRecord, SocialPulseResponse } from '../types';
 import { STATUS_META, formatRelativeTime, formatTimestamp } from '../utils/status';
 import { parseSummary } from '../utils/formatSummary';
 import { getCompanyLogoUrl, getSubServiceLogoUrl } from '../utils/logos';
+import { fetchSocialPulse } from '../lib/apiClient';
 import { BrandLogo } from './BrandLogo';
 
 interface Props {
@@ -59,8 +60,7 @@ export function ServiceDrawer({ service, onClose, onReportOutage, onDeleteCustom
     if (!service) return;
     let cancelled = false;
     setSocialLoading(true);
-    fetch(`/api/social/${encodeURIComponent(service.id)}`)
-      .then((r) => (r.ok ? r.json() : null))
+    fetchSocialPulse(service)
       .then((data) => {
         if (!cancelled && data) setSocial(data);
       })

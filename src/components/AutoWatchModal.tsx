@@ -3,6 +3,7 @@ import { PlusCircle, Radar, Trash2, X } from 'lucide-react';
 import type { ProbeResult, ServiceRecord } from '../types';
 import { STATUS_META } from '../utils/status';
 import { getCompanyLogoUrl } from '../utils/logos';
+import { createCustomService, probeServiceEndpoint } from '../lib/apiClient';
 import { BrandLogo } from './BrandLogo';
 
 interface Props {
@@ -42,13 +43,7 @@ export function AutoWatchModal({ open, services, onClose, onEnrolled, onDeleteCu
     setError(null);
     setResult(null);
     try {
-      const res = await fetch('/api/probe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: urlInput.trim() }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Discovery failed');
+      const data = await probeServiceEndpoint(urlInput.trim());
       setResult(data);
       try {
         setName(new URL(data.url).hostname.replace(/^www\./, ''));
@@ -67,23 +62,17 @@ export function AutoWatchModal({ open, services, onClose, onEnrolled, onDeleteCu
     setEnrolling(true);
     setError(null);
     try {
-      const res = await fetch('/api/custom-services', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name.trim(),
-          feedUrl: result.url,
-          statusPageUrl: result.url,
-          feedType: result.detectedFeedType,
-          category: 'Custom',
-        }),
+      const data = await createCustomService({
+        name: name.trim(),
+        feedUrl: result.url,
+        statusPageUrl: result.url,
+        feedType: result.detectedFeedType,
+        category: 'Custom',
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Enrollment failed');
       setUrlInput('');
       setName('');
       setResult(null);
-      await onEnrolled(`Added "${data.name}" to 30s autonomous monitoring.`);
+      await onEnrolled(`Added "${data.name}" to autonomous monitoring.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not enroll service');
     } finally {
