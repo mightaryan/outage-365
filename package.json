@@ -1,0 +1,32 @@
+{
+  "name": "outage-365",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Outage 365 — Futuristic real-time service health, sub-service diagnostics, social pulse verification, planned maintenance, and workaround intelligence.",
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c cyan,magenta \"node --watch server/index.js\" \"vite\"",
+    "dev:api": "node --watch server/index.js",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "@types/three": "^0.187.0",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "concurrently": "^9.1.2",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}
